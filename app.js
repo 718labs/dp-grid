@@ -830,27 +830,139 @@ const STATEMENTS = {
 };
 
 
+/* ---------------- teaching layer data ---------------- */
+
+/* Recurrence split into terms; winRules pick the term(s) that won,
+   keyed off the step narration the builders already produce. */
+const REC_TERMS = {
+  knapsack: {terms: ['dp[i][c] = max(', 'dp[i−1][c]', ', ', 'value[i] + dp[i−1][c − weight[i]]', ')'],
+    rules: [[/Take wins/, [3]], [/Skip wins|doesn't fit/, [1]], [/Tie/, [1, 3]]]},
+  edit: {terms: ['dp[i][j] = min(', 'dp[i−1][j]+1', ', ', 'dp[i][j−1]+1', ', ', 'dp[i−1][j−1] + (a[i]≠b[j])', ')'],
+    rules: [[/Cheapest: delete/, [1]], [/Cheapest: insert/, [3]], [/Cheapest: (match|substitute)/, [5]]]},
+  lcs: {terms: ['a[i]=b[j] → ', 'dp[i−1][j−1]+1', '   else → max(', 'dp[i−1][j]', ', ', 'dp[i][j−1]', ')'],
+    rules: [[/a match/, [1]], [/Carry the better/, [3, 5]]]},
+  coins: {terms: ['dp[x] = 1 + ', 'min(dp[x − coin])', '  over all coins ≤ x'],
+    rules: [[/dp\[/, [1]]]},
+  paths: {terms: ['dp[r][c] = ', 'dp[r−1][c]', ' + ', 'dp[r][c−1]'],
+    rules: [[/dp\[/, [1, 3]]]},
+  lis: {terms: ['dp[i] = 1 + ', 'max(dp[j])', '  over j < i with nums[j] < nums[i]   (else 1)'],
+    rules: [[/dp\[/, [1]]]},
+  robber: {terms: ['dp[i] = max(', 'dp[i−1]', ',  ', 'nums[i] + dp[i−2]', ')'],
+    rules: [[/Robbing wins/, [3]], [/Skipping wins/, [1]], [/Tie/, [1, 3]]]},
+  minpath: {terms: ['dp[r][c] = cost[r][c] + min(', 'dp[r−1][c]', ', ', 'dp[r][c−1]', ')'],
+    rules: [[/Come from above/, [1]], [/Come from the left/, [3]], [/Come from/, [1, 3]]]},
+  wordbreak: {terms: ['dp[i] = ', 'any(dp[j] and s[j..i] in dictionary)', '  for j < i'],
+    rules: [[/dp\[/, [1]]]},
+  decode: {terms: ['dp[i] = ', "(s[i]≠'0' ? dp[i−1] : 0)", ' + ', '(10≤s[i−1..i]≤26 ? dp[i−2] : 0)'],
+    rules: [[/dp\[/, [1, 3]]]},
+  lps: {terms: ['s[i]=s[j] → ', 'dp[i+1][j−1]+2', '   else → max(', 'dp[i+1][j]', ', ', 'dp[i][j−1]', ')'],
+    rules: [[/ends match|wrap/, [1]], [/drop one end/, [3, 5]]]},
+  partition: {terms: ['dp[i][t] = ', 'dp[i−1][t]', '  or  ', 'dp[i−1][t − nums[i]]'],
+    rules: [[/dp\[/, [1, 3]]]},
+};
+
+/* What the current cell means, in words. r/c are grid coordinates. */
+const STATE_MEANING = {
+  knapsack: (r, c) => `dp[${r}][${c}] means: best value using some of the first ${r} item${r === 1 ? '' : 's'} within capacity ${c}.`,
+  edit: (r, c) => `dp[${r}][${c}] means: fewest edits turning the first ${r} characters into the first ${c}.`,
+  lcs: (r, c) => `dp[${r}][${c}] means: LCS length of the first ${r} and first ${c} characters.`,
+  coins: (r, c) => `dp[${c}] means: fewest coins that sum to exactly ${c}.`,
+  paths: (r, c) => `dp[${r}][${c}] means: number of right/down routes from the start to row ${r}, column ${c}.`,
+  lis: (r, c) => `dp[${c}] means: length of the longest increasing subsequence ending exactly at element ${c}.`,
+  robber: (r, c) => `dp[${c}] means: best haul from the first ${c} house${c === 1 ? '' : 's'}.`,
+  minpath: (r, c) => `dp[${r}][${c}] means: cheapest route cost from the start to row ${r}, column ${c}, including that cell.`,
+  wordbreak: (r, c) => `dp[${c}] means: whether the first ${c} character${c === 1 ? '' : 's'} split cleanly into dictionary words.`,
+  decode: (r, c) => `dp[${c}] means: number of ways to decode the first ${c} digit${c === 1 ? '' : 's'}.`,
+  lps: (r, c) => `dp[${r}][${c}] means: longest palindromic subsequence inside s[${r}..${c}].`,
+  partition: (r, c) => `dp[${r}][${c}] means: whether some subset of the first ${r} number${r === 1 ? '' : 's'} sums to ${c}.`,
+};
+
+const STAGE_NOTES = {
+  recursion: 'Stage 1: plain recursion. Correct, but it recomputes the same states over and over — exponential time.',
+  memo: 'Stage 2: same recursion, plus a cache. Each state is solved once, so time drops to one visit per cell.',
+  table: 'Stage 3: fill the table in dependency order. No recursion, no cache lookups — this is the grid above, as loops.',
+};
+
+
 /* ---------------- UI ---------------- */
 
 if (typeof document !== 'undefined') {
   const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   let prob = PROBLEMS[0], built = null, stepIdx = 0, timer = null;
   let obstacles = [], gridState = null;
+  let stage = 'table', lang = 'js';
+  let predictOn = false, predictScore = {right: 0, asked: 0}, predictAnswered = null;
 
+  /* family-grouped tabs */
   const tabsEl = $('#tabs');
-  PROBLEMS.forEach(p => {
-    const b = document.createElement('button');
-    b.className = 'tab'; b.textContent = p.name; b.dataset.id = p.id;
-    b.onclick = () => selectProblem(p);
-    tabsEl.appendChild(b);
+  FAMILIES.forEach(fam => {
+    const group = document.createElement('div');
+    group.className = 'family-group';
+    const label = document.createElement('span');
+    label.className = 'family-label';
+    label.textContent = fam.name;
+    group.appendChild(label);
+    fam.problems.forEach(id => {
+      const p = PROBLEMS.find(x => x.id === id);
+      const b = document.createElement('button');
+      b.className = 'tab'; b.textContent = p.name; b.dataset.id = p.id;
+      b.onclick = () => selectProblem(p);
+      group.appendChild(b);
+    });
+    tabsEl.appendChild(group);
   });
+
+  function familyOf(id) { return FAMILIES.find(f => f.problems.includes(id)); }
+
+  function renderFamily() {
+    const fam = familyOf(prob.id);
+    $('#family-name').textContent = fam.name + ' family';
+    $('#family-intro').textContent = fam.intro;
+    $('#family-recognize').innerHTML = fam.recognize.map(([w, m]) =>
+      `<li><span class="wording">${esc(w)}</span> → ${esc(m)}</li>`).join('');
+    $('#lang-note').textContent = LANG_NOTE;
+  }
+
+  function renderRecurrence(step) {
+    const rec = REC_TERMS[prob.id];
+    let win = [];
+    if (step && step.current) {
+      for (const [re, terms] of rec.rules)
+        if (re.test(step.text)) { win = terms; break; }
+    }
+    $('#prob-recurrence').innerHTML = rec.terms.map((t, i) =>
+      `<span class="term${win.includes(i) ? ' win' : ''}">${esc(t)}</span>`).join('');
+  }
+
+  function renderCode(step) {
+    const entry = CODE[prob.id];
+    const src = entry[stage][lang];
+    let active = -1;
+    if (step) {
+      if (stage === 'table') active = entry.lineMap[step.line] ?? -1;
+      else active = entry.core[stage];
+    }
+    const codeEl = $('#code');
+    codeEl.innerHTML = src.split('\n').map((l, i) =>
+      `<span class="line${i === active ? ' active' : ''}" data-line="${i}">${esc(l) || ' '}</span>`).join('');
+    $('#code-note').textContent = STAGE_NOTES[stage];
+    document.querySelectorAll('.stage-toggle').forEach(b =>
+      b.classList.toggle('active', b.dataset.stage === stage));
+    document.querySelectorAll('.lang-toggle').forEach(b =>
+      b.classList.toggle('active', b.dataset.lang === lang));
+    const act = codeEl.querySelector('.line.active');
+    if (act) codeEl.scrollTop = Math.max(0,
+      act.offsetTop - codeEl.clientHeight / 2 + act.offsetHeight / 2);
+  }
 
   function selectProblem(p) {
     prob = p; obstacles = []; gridState = null;
+    predictAnswered = null;
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.id === p.id));
     $('#prob-title').textContent = p.name;
     $('#prob-desc').textContent = p.desc;
-    $('#prob-recurrence').textContent = p.recurrence;
+    renderFamily();
     const st = STATEMENTS[p.id];
     $('#statement-summary').innerHTML =
       `<span class="stmt-title">Problem statement</span>` +
@@ -862,8 +974,6 @@ if (typeof document !== 'undefined') {
       `<p><strong>How to recognize it.</strong></p><ul>${st.recognize.map(r => `<li>${r}</li>`).join('')}</ul>` +
       `<p><strong>Complexity.</strong> ${st.complexity}</p>`;
     $('#statement').open = window.innerWidth >= 700;
-    $('#code').innerHTML = p.code.map((l, i) =>
-      `<span class="line" data-line="${i + 1}">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</span>`).join('');
     $('#input-fields').innerHTML = p.fields.map(f => `
       <div class="field"><label for="in-${f.key}">${f.label}</label>
       <input id="in-${f.key}" value="${f.def.replace(/"/g, '&quot;')}" autocomplete="off">
@@ -888,7 +998,114 @@ if (typeof document !== 'undefined') {
       return;
     }
     stepIdx = 0;
+    predictAnswered = null;
     render();
+  }
+
+  /* next predictable cell: next step fills a cell not yet filled */
+  function predictTarget() {
+    if (!predictOn || stepIdx >= built.steps.length - 1) return null;
+    const cur = built.steps[stepIdx], nxt = built.steps[stepIdx + 1];
+    if (!nxt.current) return null;
+    const [r, c] = nxt.current;
+    if (cur.grid[r][c] !== null) return null;
+    return {r, c, value: nxt.grid[r][c], step: nxt};
+  }
+
+  function predictOptions(target) {
+    const v = target.value;
+    const opts = new Set([String(v)]);
+    const srcVals = target.step.sources
+      .map(([r, c]) => built.steps[stepIdx].grid[r][c])
+      .filter(x => x !== null).map(String);
+    srcVals.forEach(x => opts.add(x));
+    if (typeof v === 'number') { opts.add(String(v + 1)); opts.add(String(Math.max(0, v - 1))); }
+    if (v === '✓') opts.add('✗');
+    if (v === '✗') opts.add('✓');
+    if (v === '∞') { opts.add('0'); opts.add('1'); }
+    let arr = [...opts].slice(0, 4);
+    if (!arr.includes(String(v))) arr[0] = String(v);
+    /* deterministic shuffle so re-renders don't move buttons */
+    arr.sort((a, b) => ((a.charCodeAt(0) * 31 + stepIdx * 7) % 13) -
+                       ((b.charCodeAt(0) * 31 + stepIdx * 7) % 13));
+    return arr;
+  }
+
+  function renderPredict() {
+    const box = $('#predict');
+    const target = predictTarget();
+    if (!predictOn) { box.hidden = true; return; }
+    box.hidden = false;
+    if (!target) {
+      box.innerHTML = `<p>${stepIdx >= built.steps.length - 1
+        ? 'Done. Reset to predict through it again.'
+        : 'Next step reveals several cells at once — press step forward, then predict the one after.'}</p>` +
+        scoreHtml();
+      return;
+    }
+    const opts = predictOptions(target);
+    const answered = predictAnswered && predictAnswered.step === stepIdx + 1;
+    box.innerHTML =
+      `<p>Predict: what value goes in the outlined cell <strong>dp[${target.r}][${target.c}]</strong> next?</p>` +
+      `<div class="options">${opts.map(o => {
+        let cls = 'opt';
+        if (answered && o === String(target.value)) cls += ' right';
+        if (answered && o === predictAnswered.pick && o !== String(target.value)) cls += ' wrong';
+        return `<button class="${cls}" data-pick="${esc(o)}" ${answered ? 'disabled' : ''}>${esc(o)}</button>`;
+      }).join('')}</div>` +
+      (answered
+        ? `<p>${predictAnswered.pick === String(target.value)
+            ? 'Correct.' : `Not quite — it is ${esc(target.value)}.`} Press step forward to see the arithmetic.</p>`
+        : '') +
+      scoreHtml();
+    box.querySelectorAll('.opt').forEach(b => b.onclick = () => {
+      predictAnswered = {step: stepIdx + 1, pick: b.dataset.pick};
+      predictScore.asked++;
+      if (b.dataset.pick === String(target.value)) predictScore.right++;
+      render();
+    });
+  }
+  function scoreHtml() {
+    return predictScore.asked
+      ? `<p class="score">Predictions: ${predictScore.right} of ${predictScore.asked} correct.</p>` : '';
+  }
+
+  function renderChips(step) {
+    const chips = [];
+    if (step.current) {
+      const [r, c] = step.current;
+      chips.push(`<span class="chip">row <strong>${r}</strong></span>`);
+      chips.push(`<span class="chip">col <strong>${c}</strong></span>`);
+      if (step.sources.length)
+        chips.push(`<span class="chip">reads ${step.sources.map(([sr, sc]) =>
+          `<strong>dp[${sr}][${sc}]=${esc(step.grid[sr][sc] ?? '·')}</strong>`).join(' ')}</span>`);
+      chips.push(`<span class="chip meaning">${esc(STATE_MEANING[prob.id](r, c))}</span>`);
+    } else {
+      chips.push(`<span class="chip meaning">Backtracking the finished table to recover the actual answer.</span>`);
+    }
+    $('#state-chips').innerHTML = chips.join('');
+  }
+
+  function drawArrows(step) {
+    const svg = $('#arrows'), grid = $('#grid');
+    if (!step.current || !step.sources.length) { svg.innerHTML = ''; return; }
+    const cellEl = (r, c) => grid.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+    const cur = cellEl(step.current[0], step.current[1]);
+    if (!cur) { svg.innerHTML = ''; return; }
+    const cx = cur.offsetLeft + cur.offsetWidth / 2;
+    const cy = cur.offsetTop + cur.offsetHeight / 2;
+    let lines = `<defs><marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z"></path></marker></defs>`;
+    step.sources.forEach(([r, c]) => {
+      const el = cellEl(r, c);
+      if (!el) return;
+      const x = el.offsetLeft + el.offsetWidth / 2;
+      const y = el.offsetTop + el.offsetHeight / 2;
+      const dx = cx - x, dy = cy - y, len = Math.hypot(dx, dy) || 1;
+      const shrink = Math.min(24, len * 0.35);
+      lines += `<line x1="${x}" y1="${y}" x2="${cx - dx / len * shrink}" y2="${cy - dy / len * shrink}" marker-end="url(#ah)"></line>`;
+    });
+    svg.setAttribute('viewBox', `0 0 ${grid.offsetWidth} ${grid.offsetHeight}`);
+    svg.innerHTML = lines;
   }
 
   function render() {
@@ -898,10 +1115,11 @@ if (typeof document !== 'undefined') {
     const srcSet = new Set(step.sources.map(([r, c]) => r + ',' + c));
     const pathSet = new Set((step.path || []).map(([r, c]) => r + ',' + c));
     const obsSet = new Set((built.obstacles || []).map(([r, c]) => r + ',' + c));
+    const target = predictTarget();
     let html = '<div class="cell corner"></div>' +
-      built.colLabels.map(l => `<div class="cell label">${l}</div>`).join('');
+      built.colLabels.map(l => `<div class="cell label">${esc(l)}</div>`).join('');
     for (let r = 0; r < built.rows; r++) {
-      html += `<div class="cell label">${built.rowLabels[r]}</div>`;
+      html += `<div class="cell label">${esc(built.rowLabels[r])}</div>`;
       for (let c = 0; c < built.cols; c++) {
         const v = step.grid[r][c];
         const cls = ['cell'];
@@ -910,8 +1128,11 @@ if (typeof document !== 'undefined') {
         else if (srcSet.has(r + ',' + c)) cls.push('source');
         if (pathSet.has(r + ',' + c)) cls.push('path');
         if (obsSet.has(r + ',' + c)) cls.push('obstacle');
+        if (target && target.r === r && target.c === c) cls.push('mystery');
         if (prob.id === 'paths' || prob.id === 'minpath') cls.push('clickable');
-        html += `<div class="${cls.join(' ')}" data-r="${r}" data-c="${c}">${v === null ? '·' : v}</div>`;
+        const shown = (target && target.r === r && target.c === c) ? '?'
+          : (v === null ? '·' : v);
+        html += `<div class="${cls.join(' ')}" data-r="${r}" data-c="${c}">${esc(shown)}</div>`;
       }
     }
     grid.innerHTML = html;
@@ -933,8 +1154,11 @@ if (typeof document !== 'undefined') {
     $('#explain').innerHTML = step.text;
     $('#step-count').textContent = `step ${stepIdx + 1} / ${built.steps.length}`;
     $('#progress-bar').style.width = ((stepIdx + 1) / built.steps.length * 100) + '%';
-    document.querySelectorAll('#code .line').forEach(l =>
-      l.classList.toggle('active', +l.dataset.line === step.line));
+    renderRecurrence(step);
+    renderChips(step);
+    renderCode(step);
+    renderPredict();
+    drawArrows(step);
     const done = stepIdx === built.steps.length - 1;
     $('#answer').hidden = !done;
     if (done) $('#answer').innerHTML = built.answerText;
@@ -944,6 +1168,7 @@ if (typeof document !== 'undefined') {
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
   function play() {
     if (timer) { stop(); render(); return; }
+    if (predictOn) { /* prediction needs a human pace */ }
     if (stepIdx >= built.steps.length - 1) stepIdx = 0;
     const delay = () => 1150 - Number($('#speed').value) * 105;
     const tick = () => {
@@ -963,8 +1188,18 @@ if (typeof document !== 'undefined') {
   $('#btn-play').onclick = play;
   $('#btn-fwd').onclick = () => stepBy(1);
   $('#btn-back').onclick = () => stepBy(-1);
-  $('#btn-reset').onclick = () => { stop(); stepIdx = 0; render(); };
+  $('#btn-reset').onclick = () => { stop(); stepIdx = 0; predictAnswered = null; render(); };
   $('#btn-apply').onclick = apply;
+  $('#predict-mode').onchange = e => {
+    predictOn = e.target.checked;
+    if (predictOn) stop();
+    render();
+  };
+  document.querySelectorAll('.stage-toggle').forEach(b =>
+    b.onclick = () => { stage = b.dataset.stage; render(); });
+  document.querySelectorAll('.lang-toggle').forEach(b =>
+    b.onclick = () => { lang = b.dataset.lang; render(); });
+  window.addEventListener('resize', () => { if (built) drawArrows(built.steps[stepIdx]); });
   $('#btn-random').onclick = () => {
     const v = prob.random();
     if (v._state) gridState = v._state;
@@ -988,5 +1223,5 @@ if (typeof document !== 'undefined') {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {buildKnapsack, buildEditDistance, buildLCS, buildCoinChange, buildUniquePaths, buildLIS, buildHouseRobber, buildMinPathSum, buildWordBreak, buildDecodeWays, buildLPS, buildPartition, PROBLEMS, STATEMENTS};
+  module.exports = {buildKnapsack, buildEditDistance, buildLCS, buildCoinChange, buildUniquePaths, buildLIS, buildHouseRobber, buildMinPathSum, buildWordBreak, buildDecodeWays, buildLPS, buildPartition, PROBLEMS, STATEMENTS, REC_TERMS, STATE_MEANING};
 }
