@@ -105,3 +105,19 @@ body{margin:0;background:var(--bg);color:var(--text);
 .code .line{display:block;padding:1px 14px;white-space:pre;color:#c9d4e0}
 .code .line.active{background:rgba(240,180,41,.16);color:#fff;box-shadow:inset 3px 0 0 var(--accent)}
 footer{color:var(--muted);font-size:.9rem;padding:10px 0 34px;text-align:center}
+
+/* problem statement panel */
+.statement{margin-top:12px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}
+.statement summary{cursor:pointer;padding:12px 14px;font-weight:700;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:48px;list-style:none}
+.statement summary::-webkit-details-marker{display:none}
+.statement summary::after{content:"▸";margin-left:auto;color:var(--muted)}
+.statement[open] summary::after{content:"▾"}
+.stmt-title{font-size:1rem}
+.tag{font-size:.78rem;font-weight:700;color:var(--accent2);border:1px solid var(--border);
+  background:var(--panel);border-radius:999px;padding:3px 10px}
+.tag.level{color:var(--accent)}
+.statement-body{padding:2px 16px 14px;color:var(--text);font-size:.98rem}
+.statement-body p{margin:0 0 10px}
+.statement-body ul{margin:0 0 10px;padding-left:20px}
+.statement-body li{margin:3px 0}
+.statement-body strong{color:var(--accent2)}
